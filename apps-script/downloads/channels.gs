@@ -152,8 +152,7 @@ function startChannelJob(
   email,
   fmt,
   skipIds,
-  maxVideos,
-  netfree
+  maxVideos
 ) {
 
   return serverRequest(
@@ -166,7 +165,6 @@ function startChannelJob(
       skip_ids: skipIds || [],
       max_videos: maxVideos ||
                   MAX_VIDEOS_PER_CHANNEL_REQUEST,
-      netfree: !!netfree,
       player_client: ["android"],
       use_cookies: false,
       use_proxy: false
@@ -428,7 +426,6 @@ function requestChannelDownload(
   email,
   channelUrl,
   fmt,
-  netfree,
   source,
   sourceRow,
   limitOverride,
@@ -481,8 +478,7 @@ function requestChannelDownload(
       email,
       fmt,
       skipIds,
-      maxVideos,
-      netfree
+      maxVideos
     );
 
   if (!result || !result.success) {
@@ -551,15 +547,6 @@ function handleChannelFormRow(
   approvedRow
 ) {
 
-  // האם המשתמש הזה מוגדר כמשתמש נטפרי (עמודה 11 במאושרים).
-  // בקשות מהטופס לא נבדקות כלל אלא אם NETFREE_CHECK_FOR_FORM דלוק.
-  const netfree =
-    NETFREE_CHECK_FOR_FORM &&
-    (approvedRow && approvedRow[10]
-      ? approvedRow[10].toString().trim()
-      : ""
-    ) === "כן";
-
   let formats = [];
 
   if (downloadTypeRaw === "וידאו ואודיו") {
@@ -590,7 +577,6 @@ function handleChannelFormRow(
         email,
         channelUrl,
         formats[f],
-        netfree,
         "טופס",
         sheetRowIndex,
         perFormatLimit
@@ -1558,7 +1544,7 @@ function ensureFormCheckTrigger() {
 //
 // המנגנון: כל שורה חדשה בגיליון התשובות של הטופס השני מוזרקת
 // לגיליון "תגובות לטופס 1" (אותן עמודות בדיוק), ושם כל הלוגיקה
-// הקיימת - רשימת מאושרים, מכסות, נטפרי, עונות וערוצים - ממשיכה
+// הקיימת - רשימת מאושרים, מכסות, עונות וערוצים - ממשיכה
 // לעבוד בלי שינוי. הסטטוס הסופי מוחזר לגיליון החיפוש.
 //
 // התקנה חד-פעמית: להריץ installSearchLinksForm() מעורך הסקריפט.

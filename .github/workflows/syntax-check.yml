@@ -17,22 +17,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Python syntax check (server + bots)
+      - name: Python syntax check (server)
         run: |
-          cd download-service && python3 -m py_compile app.py telegram_bot.py telegram_songs_to_drive.py drive_bridge.py && cd ../search-service && python3 -m py_compile app.py
+          cd download-service && python3 -m py_compile app.py drive_bridge.py
           echo "Python OK"
 
       - name: Apps Script syntax check
         run: |
-          node --check "apps-script/unified-search/קוד.js"
-          node --check "apps-script/youtube-search/קוד.js"
           # node --check לא מקבל סיומת .gs — מעתיקים ל-.js זמני
           mkdir -p /tmp/gscheck
           cp apps-script/downloads/Code.gs /tmp/gscheck/Code.js
           cp apps-script/downloads/channels.gs /tmp/gscheck/channels.js
           node --check /tmp/gscheck/Code.js
           node --check /tmp/gscheck/channels.js
-          echo "Apps Script OK"
+          node --check "userscripts/Download from YouTube to Drive.user.js"
+          echo "Apps Script + userscript OK"
 
       - name: guide.html is up to date
         run: |

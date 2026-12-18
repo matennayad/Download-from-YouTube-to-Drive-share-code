@@ -9,7 +9,7 @@ const API_KEY = "CHANGE_ME_API_KEY"; // אותו ערך כמו API_KEY ב-Railwa
 // כפתורי "הורד וידאו/אודיו" במייל תוצאות החיפוש פותחים את הטופס הזה
 // עם הכל ממולא מראש (קישור + סוג הורדה), והמייל נרשם אוטומטית על ידי
 // גוגל כשהטופס מוגש. ההורדה עצמה עוברת כאן את כל הבדיקות הרגילות
-// של הטופס: מאושרים, מכסות, נטפרי ומטמון — שום דבר לא עוקף אותן.
+// של הטופס: מאושרים, מכסות ומטמון — שום דבר לא עוקף אותן.
 //
 // זיהוי בקשות מהמייל: הסקריפט החיפוש מטמיע סימון "&via=email-search"
 // בתוך הכתובת עצמה. מתודה זו אמינה כי היא עוברת דרך עמודת הקישור
@@ -32,37 +32,6 @@ const RESPONSES_SHEET_NAME =
 
 const APPROVED_SHEET_NAME =
   "מאושרים";
-
-// כתובת שירות בדיקת NetFree (אופציונלי - שירות חיצוני, אם יש לך גישה לכזה).
-// השירות מקבל מזהה סרטון בסוף הכתובת ומחזיר מילה אחת: OPEN / LOCK / PENDING
-// להשאיר ריק אם אין שירות כזה - ואז שני המתגים למטה חייבים להיות false.
-const NETFREE_CHECK_BASE_URL =
-  "";
-
-
-// שני מתגים שקובעים על מי חלה בדיקת חסימת הנטפרי.
-// הטופס מטופל ב-checkFormResponses והתוסף ב-doPost, שני מסלולים
-// נפרדים לגמרי, ולכן לא נדרש שום סימן בגיליון כדי להבדיל ביניהם.
-
-// בקשות שמגיעות מהטופס
-const NETFREE_CHECK_FOR_FORM = false;
-
-// בקשות שמגיעות מהתוסף
-// (כבוי כברירת מחדל כי אין כתובת שירות. להדליק רק אחרי שממלאים NETFREE_CHECK_BASE_URL)
-const NETFREE_CHECK_FOR_EXTENSION = false;
-
-
-// עמודת "נטפרי" הפכה מרשימת "את מי לבדוק" לרשימת "מי פטור".
-// ברירת המחדל היא לבדוק את כולם, ומי שכתובה אצלו המילה הזו
-// מדלג על הבדיקה.
-//
-// המילה היא "פטור" ולא "לא" בכוונה: אם בעמודה כבר כתוב "לא"
-// בשורות קיימות, מילת פטור כזו הייתה פותחת את כולן בבת אחת.
-// כך ברירת המחדל נשארת תמיד הכיוון הבטוח - בדיקה.
-//
-// תקף בשני מקומות: עמודה 11 ב"מאושרים", ועמודה 8 ב"משתמשי תוסף".
-const NETFREE_EXEMPT_WORD = "פטור";
-
 
 // ===================== מכסה יומית גלובלית =====================
 
@@ -120,7 +89,6 @@ const TM_COL_TOTAL    = 4;
 const TM_COL_VERIFIED = 5;
 const TM_COL_CODE     = 6;
 const TM_COL_TOKENS   = 7;
-const TM_COL_NETFREE  = 8;
 
 
 // ============================================================
@@ -840,114 +808,6 @@ function extractYoutubeVideoId(url) {
 
 
 // ============================================================
-// ============= בדיקת חסימת NetFree ============================
-// ============================================================
-// מחזיר "open" (פתוח), "lock" (נבדק ונחסם), "pending" (עדיין לא
-// נבדק - ולכן חסום בפועל), או null אם הבדיקה לא הושלמה.
-//
-// שגיאה איננה תוצאה: היא לא אומרת חסום ולא פתוח. השירות מחזיר
-// שגיאות בצורה "ERROR:<סיבה>" עם קוד שאינו 200.
-
-function checkNetFreeStatus(videoId) {
-
-  if (!videoId) {
-    return null;
-  }
-
-
-  try {
-
-    const response =
-      UrlFetchApp.fetch(
-
-        NETFREE_CHECK_BASE_URL +
-        videoId,
-
-        {
-
-          method: "get",
-
-          muteHttpExceptions: true,
-
-          followRedirects: true
-
-        }
-      );
-
-
-    const code =
-      response.getResponseCode();
-
-
-    const text =
-      response
-        .getContentText()
-        .trim()
-        .toUpperCase();
-
-
-    Logger.log(
-      "בדיקת NetFree עבור " +
-      videoId +
-      ": HTTP " +
-      code +
-      ", תשובה: " +
-      text.substring(0, 40)
-    );
-
-
-    if (
-      code !== 200 ||
-      text.indexOf("ERROR") === 0
-    ) {
-
-      return null;
-    }
-
-
-    if (
-      text === "OPEN"
-    ) {
-
-      return "open";
-    }
-
-
-    if (
-      text === "LOCK"
-    ) {
-
-      return "lock";
-    }
-
-
-    if (
-      text === "PENDING"
-    ) {
-
-      return "pending";
-    }
-
-
-    return null;
-
-
-  } catch (e) {
-
-    Logger.log(
-      "שגיאה בבדיקת NetFree עבור " +
-      videoId +
-      ": " +
-      e.toString()
-    );
-
-
-    return null;
-  }
-}
-
-
-// ============================================================
 // =================== ביצוע הורדה ===============================
 // ============================================================
 
@@ -1016,8 +876,8 @@ function performDownload(url, fmt, kanSeason, kanEpisode, email) {
         folderName: result.folderName,
         progressUrl: result.progressUrl,
         title: result.folderName || ("עונה מכאן (" + result.total + " פרקים)"),
-        // בכוונה אין driveLink: קישור המעקב בשרת חסום בנטפרי
-        // ואינו קישור הורדה. הפרקים ישותפו ישירות למייל המבקש
+        // בכוונה אין driveLink: קישור המעקב בשרת אינו קישור הורדה.
+        // הפרקים ישותפו ישירות למייל המבקש
         // על ידי השרת, ומייל סיכום יישלח בסיום העבודה.
         driveLink: ""
       };
@@ -1050,7 +910,7 @@ function performDownload(url, fmt, kanSeason, kanEpisode, email) {
 // הצורך, משתפים מחדש ומחזירים אותו. הורדה חדשה מתבצעת רק
 // כשאין קובץ שאפשר להשתמש בו.
 //
-// כל הסינון - משתמש מאושר, חסימה, נטפרי, מכסות - קורה לפני
+// כל הסינון - משתמש מאושר, חסימה, מכסות - קורה לפני
 // הנקודה הזו ולא מושפע ממנה.
 
 function ensureFilesCacheSheet() {
@@ -1378,9 +1238,6 @@ function ensureApprovedStatsHeaders(approvedSheet) {
     }
   }
 
-  if (!approvedSheet.getRange(1, 11).getValue()) {
-    approvedSheet.getRange(1, 11).setValue("נטפרי (כן/לא)");
-  }
   if (!approvedSheet.getRange(1, 12).getValue()) {
     approvedSheet.getRange(1, 12).setValue("חסום (כן/לא)");
   }
@@ -2030,96 +1887,6 @@ function checkFormResponsesInner() {
 
 
       continue;
-    }
-
-
-    // ========================================================
-    // בדיקת NetFree (רק למשתמשים שמוגדרים עם נטפרי,
-    // ורק על קישורי יוטיוב - השירות תומך רק בהם)
-    // ========================================================
-
-    const approvedRowForNetfree =
-      approvedData[approvedRowIndex];
-
-
-    const netfreeFlag =
-      (approvedRowForNetfree[10] || "")
-        .toString()
-        .trim();
-
-
-    const userHasNetfree =
-      netfreeFlag === "כן" &&
-      NETFREE_CHECK_FOR_FORM;
-
-
-    if (
-      userHasNetfree
-    ) {
-
-      const videoId =
-        extractYoutubeVideoId(url);
-
-
-      if (
-        videoId
-      ) {
-
-        const netfreeAnswer =
-          checkNetFreeStatus(
-            videoId
-          );
-
-
-        if (
-          netfreeAnswer !== "open"
-        ) {
-
-          responsesSheet
-            .getRange(
-              sheetRowIndex,
-              5
-            )
-            .setValue(
-              netfreeAnswer === "lock"
-                ? "❌ חסום בנטפרי"
-                : (
-                    netfreeAnswer === "pending"
-                      ? "❌ עדיין לא נבדק בנטפרי"
-                      : "❌ לא ניתן היה לבדוק נטפרי"
-                  )
-            );
-
-
-          sendStatusEmail(
-            email,
-
-            "❌ הבקשה שלך לא בוצעה",
-
-            "שלום,\n\n" +
-            (
-              netfreeAnswer === "lock"
-
-                ? "הסרטון שביקשת חסום ברשת הנטפרי שלך, ולכן לא בוצעה הורדה עבורו."
-
-                : (
-                    netfreeAnswer === "pending"
-
-                      ? "הסרטון שביקשת עדיין לא נבדק בנטפרי, ולכן הוא חסום בפועל ולא בוצעה עבורו הורדה."
-
-                      : "לא הצלחנו לוודא האם הסרטון חסום ברשת הנטפרי שלך כרגע, ולכן ליתר בטחון לא בוצעה הורדה."
-                  )
-            ) +
-            "\n\n" +
-            "אם ברצונך לנסות שוב מאוחר יותר:\n" +
-            FORM_URL +
-            "\n\nתודה!"
-          );
-
-
-          continue;
-        }
-      }
     }
 
 
@@ -2847,7 +2614,7 @@ function checkFormResponsesInner() {
         } else if (result.kanSeasonJob) {
 
           // עונה של כאן יורדת כעבודת רקע — אין קישור הורדה ישיר עכשיו
-          // (קישור המעקב בשרת חסום בנטפרי ואינו קישור הורדה).
+          // (קישור המעקב בשרת אינו קישור הורדה).
           // הפרקים ישותפו ישירות למייל המבקש כשירדו, ומייל סיכום
           // יישלח בסיום העבודה דרך pollChannelJobs.
           sendStatusEmailAndTrack(
@@ -3867,8 +3634,7 @@ function ensureTmSheet() {
       "סה\"כ הורדות בתוסף",
       "מאומת (כן/לא)",
       "קוד אימות",
-      "טוקני מכשיר",
-      "נטפרי (פטור?)"
+      "טוקני מכשיר"
     ]);
 
 
@@ -3884,15 +3650,6 @@ function ensureTmSheet() {
     tmSheet
       .getRange(1, TM_COL_TOKENS)
       .setValue("טוקני מכשיר");
-  }
-
-  if (
-    !tmSheet.getRange(1, TM_COL_NETFREE).getValue()
-  ) {
-
-    tmSheet
-      .getRange(1, TM_COL_NETFREE)
-      .setValue("נטפרי (פטור?)");
   }
 
 
@@ -4049,7 +3806,6 @@ function resolveExtensionUser(
     rowIndex: -1,
     blocked: false,
     hourlyLimit: 3,
-    netfreeExempt: false,
     authenticated: false,
     needsVerification: false,
     newDeviceToken: "",
@@ -4109,15 +3865,6 @@ function resolveExtensionUser(
     }
 
 
-    if (
-      (approvedData[j][10] || "")
-        .toString()
-        .trim() === NETFREE_EXEMPT_WORD
-    ) {
-      result.netfreeExempt = true;
-    }
-
-
     const specificLimit =
       parseInt(approvedData[j][12], 10);
 
@@ -4153,7 +3900,7 @@ function resolveExtensionUser(
     tmLastRow >= 2
 
       ? tmSheet
-          .getRange(2, 1, tmLastRow - 1, TM_COL_NETFREE)
+          .getRange(2, 1, tmLastRow - 1, TM_COL_TOKENS)
           .getValues()
 
       : [];
@@ -4237,15 +3984,6 @@ function resolveExtensionUser(
 
   if (!isNaN(specificLimit)) {
     result.hourlyLimit = specificLimit;
-  }
-
-
-  if (
-    (rowValues[TM_COL_NETFREE - 1] || "")
-      .toString()
-      .trim() === NETFREE_EXEMPT_WORD
-  ) {
-    result.netfreeExempt = true;
   }
 
 
@@ -4873,7 +4611,6 @@ function doPost(e) {
         email,
         url,
         fmt,
-        NETFREE_CHECK_FOR_EXTENSION && !who.netfreeExempt,
         "Tampermonkey",
         "",
         MAX_VIDEOS_PER_CHANNEL_REQUEST,
@@ -4912,31 +4649,6 @@ function doPost(e) {
     if (!isValidVideoUrl(url)) {
       logsSheet.appendRow([new Date(), email, url, "נכשל", "קישור לא תקין"]);
       return jsonResponse({ success: false, error: "קישור לא תקין" });
-    }
-
-    // בדיקת חסימה - על כל בקשה מהתוסף, למעט מי שסומן כפטור
-    if (NETFREE_CHECK_FOR_EXTENSION && !who.netfreeExempt) {
-
-      const videoId = extractYoutubeVideoId(url);
-
-      if (videoId) {
-
-        const netfreeAnswer = checkNetFreeStatus(videoId);
-
-        if (netfreeAnswer !== "open") {
-
-          const reason =
-            netfreeAnswer === "lock"
-              ? "הסרטון חסום בנטפרי."
-              : (netfreeAnswer === "pending"
-                  ? "הסרטון עדיין לא נבדק בנטפרי, ולכן הוא חסום בפועל."
-                  : "לא הצלחנו לבדוק את הסרטון מול שירות הנטפרי.");
-
-          logsSheet.appendRow([new Date(), email, url, "נכשל", reason]);
-
-          return jsonResponse({ success: false, error: reason });
-        }
-      }
     }
 
     // פרמטרי עונה/פרק לקישורי כאן (אופציונליים, מהטופס או מהממשק)
@@ -5076,43 +4788,6 @@ function diagnosticCheckCookies() {
     "תוכן תגובה: " +
     response.getContentText()
   );
-}
-
-
-// ============================================================
-// =============== בדיקה ידנית של שירות NetFree =================
-// ============================================================
-
-function TEST_CheckNetFreeService() {
-
-  const testVideoId = "dQw4w9WgXcQ";
-
-
-  const result =
-    checkNetFreeStatus(
-      testVideoId
-    );
-
-
-  if (result === "open") {
-
-    Logger.log("השירות עובד. תוצאה: OPEN (פתוח)");
-
-  } else if (result === "lock") {
-
-    Logger.log("השירות עובד. תוצאה: LOCK (חסום)");
-
-  } else if (result === "pending") {
-
-    Logger.log("השירות עובד. תוצאה: PENDING (עדיין לא נבדק, חסום בפועל)");
-
-  } else {
-
-    Logger.log(
-      "לא התקבלה תשובה ברורה מהשירות " +
-      "(שגיאה / timeout / פורמט לא צפוי)"
-    );
-  }
 }
 
 
@@ -5965,11 +5640,6 @@ function __עבד_בקשות_טופס_עכשיו() {
 // שחרור נעילות פנימיות תקועות (רק אם המערכת קפואה).
 function __שחרר_נעילות() {
   TEST_ReleaseAllLocks();
-}
-
-// בדיקה ששירות נטפרי מגיב.
-function __בדוק_שירות_נטפרי() {
-  TEST_CheckNetFreeService();
 }
 
 // איפוס המונה היומי של ההורדות.

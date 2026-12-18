@@ -1,4 +1,4 @@
-name: Unit Tests (KAN logic)
+name: Server import check
 
 on:
   push:
@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
 
 jobs:
-  unit-tests:
+  import-check:
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -38,12 +38,6 @@ jobs:
 
       - name: Install Playwright (import only, no browser download)
         run: pip install playwright
-
-      - name: Run KAN unit tests (no network)
-        env:
-          API_KEY: ""
-        working-directory: download-service
-        run: python test_kan_local.py
 
       - name: Import check (Flask app loads)
         env:

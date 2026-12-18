@@ -262,48 +262,6 @@ JOBS_DIR = os.environ.get(
 
 
 # ============================================================
-# BLOCK-CHECK SERVICE (NetFree)
-# ============================================================
-# GET <BASE>/<מזהה>  ->  מילה אחת בטקסט.
-#
-#   OPEN      פתוח
-#   LOCK      נבדק ונחסם
-#   PENDING   עדיין לא נבדק (חסום בפועל, אך טרם הוחלט)
-#
-# שגיאה מוחזרת עם קוד שאינו 200 וגוף שמתחיל ב-ERROR:
-# (invalid_id / rate_limited / throttled_by_youtube / ...).
-# שגיאה איננה תוצאה - היא לא אומרת חסום ולא פתוח.
-#
-# מזהים נתמכים: סרטון (11 תווים), ערוץ (UC + 22), כינוי (@handle).
-# מגבלה: 30 בקשות ל-10 שניות מאותו IP, מטמון של 5 דקות.
-
-BLOCK_CHECK_BASE_URL = os.environ.get(
-    "BLOCK_CHECK_BASE_URL",
-    ""  # כתובת שירות בדיקת חסימת נטפרי (אופציונלי). ריק = הבדיקה כבויה
-)
-
-BLOCK_CHECK_TIMEOUT = int(
-    os.environ.get(
-        "BLOCK_CHECK_TIMEOUT",
-        "20"
-    )
-)
-
-# כמה לחכות ולנסות שוב כשמקבלים rate_limited (429)
-BLOCK_CHECK_RETRY_DELAY = float(
-    os.environ.get(
-        "BLOCK_CHECK_RETRY_DELAY",
-        "4"
-    )
-)
-
-# תוצאות אפשריות
-BLOCK_OPEN = "open"
-BLOCK_LOCK = "lock"
-BLOCK_PENDING = "pending"
-
-
-# ============================================================
 # TOR PROXY
 # ============================================================
 
@@ -4830,7 +4788,6 @@ def health():
             "enabled": True,
             "max_videos_per_job": MAX_VIDEOS_PER_JOB,
             "delay_between_videos": DELAY_BETWEEN_VIDEOS,
-            "block_check": BLOCK_CHECK_BASE_URL,
             "active_jobs": JOB_QUEUE.qsize()
         }
 
@@ -5541,7 +5498,6 @@ def download():
                     .lower()
                 ),
                 "format": fmt,
-                "netfree": False,
 
                 "player_clients": data.get("player_client"),
                 "use_cookies": False,
@@ -5711,7 +5667,6 @@ def download():
                 .lower()
             ),
             "format": fmt,
-            "netfree": False,
 
             "player_clients": data.get("player_client"),
             "use_cookies": data.get("use_cookies", False),
@@ -7194,220 +7149,6 @@ def channel_listing_candidates(url):
     ]
 
 
-def extract_channel_identifier(url):
-    """
-    מחזיר מזהה יציב לערוץ, לשימוש מול שירות בדיקת החסימה ולשמירת
-    הלוג אצל הלקוח. מחזיר טאפל (סוג, מזהה).
-    """
-
-    if not url:
-        return (None, None)
-
-    text = url.strip()
-
-    match = re.search(
-        r"youtube\.com/channel/([\w\-]+)",
-        text,
-        re.IGNORECASE
-    )
-
-    if match:
-        return ("channel_id", match.group(1))
-
-    match = re.search(
-        r"youtube\.com/@([\w\-.]+)",
-        text,
-        re.IGNORECASE
-    )
-
-    if match:
-        return ("handle", "@" + match.group(1))
-
-    match = re.search(
-        r"[?&]list=([\w\-]+)",
-        text,
-        re.IGNORECASE
-    )
-
-    if match:
-        return ("playlist_id", match.group(1))
-
-    match = re.search(
-        r"youtube\.com/(?:c|user)/([\w\-.]+)",
-        text,
-        re.IGNORECASE
-    )
-
-    if match:
-        return ("legacy_name", match.group(1))
-
-    return (None, None)
-
-
-# ============================================================
-# BLOCK CHECK (NetFree)
-# ============================================================
-# מחזיר True = פתוח, False = חסום, None = לא הצלחנו לקבל תשובה
-# ברורה (השירות למטה / timeout / פורמט לא מוכר).
-
-def _block_check_request(identifier, _is_retry=False):
-    """
-    מחזיר "open" / "lock" / "pending", או None אם הבדיקה לא הושלמה
-    (שגיאה, timeout, תשובה לא מוכרת). None הוא לא "פתוח" ולא "חסום".
-    """
-
-    if not identifier or not BLOCK_CHECK_BASE_URL:
-        return None
-
-    check_url = (
-        BLOCK_CHECK_BASE_URL.rstrip("/")
-        + "/"
-        + urllib.parse.quote(
-            str(identifier).strip(),
-            safe="@"
-        )
-    )
-
-    status = None
-    text = ""
-
-    try:
-
-        req = urllib.request.Request(
-            check_url,
-            headers={
-                "User-Agent": "yt-download-service"
-            }
-        )
-
-        with urllib.request.urlopen(
-            req,
-            timeout=BLOCK_CHECK_TIMEOUT
-        ) as response:
-
-            status = response.getcode()
-
-            text = response.read().decode(
-                "utf-8",
-                errors="replace"
-            ).strip()
-
-    except urllib.error.HTTPError as e:
-
-        status = e.code
-
-        try:
-            text = e.read().decode(
-                "utf-8",
-                errors="replace"
-            ).strip()
-        except Exception:
-            text = ""
-
-        print(
-            "BLOCK CHECK error:",
-            {
-                "url": check_url,
-                "http": status,
-                "body": text[:80]
-            },
-            flush=True
-        )
-
-        # חריגה מהמגבלה (30 בקשות ל-10 שניות) - שווה ניסיון נוסף
-        if (
-            status == 429
-            and not _is_retry
-            and BLOCK_CHECK_RETRY_DELAY > 0
-        ):
-
-            time.sleep(BLOCK_CHECK_RETRY_DELAY)
-
-            return _block_check_request(
-                identifier,
-                _is_retry=True
-            )
-
-        return None
-
-    except Exception as e:
-
-        print(
-            "BLOCK CHECK failed:",
-            {
-                "url": check_url,
-                "error": str(e)
-            },
-            flush=True
-        )
-
-        return None
-
-    upper = text.upper()
-
-    print(
-        "BLOCK CHECK:",
-        {
-            "id": identifier,
-            "http": status,
-            "answer": upper[:40]
-        },
-        flush=True
-    )
-
-    if status != 200 or upper.startswith("ERROR"):
-        return None
-
-    if upper == "OPEN":
-        return BLOCK_OPEN
-
-    if upper == "LOCK":
-        return BLOCK_LOCK
-
-    if upper == "PENDING":
-        return BLOCK_PENDING
-
-    return None
-
-
-def check_video_open(video_id):
-
-    return _block_check_request(video_id)
-
-
-def check_channel_open(channel_identifier):
-    """
-    השירות מקבל מזהה ערוץ בצורת UC+22 או @handle בלבד.
-    כל דבר אחר (למשל /c/name ישן או פלייליסט) לא נבדק ברמת הערוץ,
-    וייבדק סרטון-סרטון.
-    """
-
-    if not channel_identifier:
-        return None
-
-    ident = str(channel_identifier).strip()
-
-    is_channel_id = bool(
-        re.match(r"^UC[\w\-]{22}$", ident)
-    )
-
-    is_handle = bool(
-        re.match(r"^@[\w\-.]{3,30}$", ident)
-    )
-
-    if not (is_channel_id or is_handle):
-
-        print(
-            "BLOCK CHECK skipped - unsupported channel identifier:",
-            ident,
-            flush=True
-        )
-
-        return None
-
-    return _block_check_request(ident)
-
-
 # ============================================================
 # DRIVE FOLDERS + LOG FILE
 # ============================================================
@@ -7907,8 +7648,6 @@ STATUS_LABELS = {
     "ok": "✅ ירד",
     "failed": "❌ נכשל",
     "blocked": "⛔ חסום",
-    "pending_netfree": "⏳ טרם נבדק בנטפרי",
-    "unchecked": "⚠️ הבדיקה לא הושלמה",
     "skipped": "⏭️ דולג"
 }
 
@@ -8060,44 +7799,6 @@ def build_log_text(job):
             )
         )
     )
-
-    channel_open = job.get("channel_open")
-
-    if job.get("netfree"):
-
-        if channel_open == BLOCK_OPEN:
-
-            lines.append(
-                "בדיקת חסימה: הערוץ פתוח - "
-                "לא נבדק כל סרטון בנפרד"
-            )
-
-        elif channel_open == BLOCK_LOCK:
-
-            lines.append(
-                "בדיקת חסימה: הערוץ חסום - "
-                "כל סרטון נבדק בנפרד"
-            )
-
-        elif channel_open == BLOCK_PENDING:
-
-            lines.append(
-                "בדיקת חסימה: הערוץ עדיין לא נבדק - "
-                "כל סרטון נבדק בנפרד"
-            )
-
-        else:
-
-            lines.append(
-                "בדיקת חסימה: לא התקבלה תשובה על הערוץ - "
-                "כל סרטון נבדק בנפרד"
-            )
-
-    else:
-
-        lines.append(
-            "בדיקת חסימה: לא נדרשה"
-        )
 
     lines.append("")
 
@@ -8299,55 +8000,6 @@ def run_channel_job(job_id):
             job["current"] = video_id
 
             save_job(job)
-
-            # ---- בדיקת חסימה לסרטון בודד ----
-            # רק אם הערוץ עצמו לא נמצא פתוח
-
-            if (
-                job.get("netfree")
-                and job.get("channel_open") != BLOCK_OPEN
-            ):
-
-                answer = check_video_open(
-                    video_id
-                )
-
-                if answer != BLOCK_OPEN:
-
-                    if answer == BLOCK_LOCK:
-
-                        item["status"] = "blocked"
-
-                        item["reason"] = (
-                            "הסרטון חסום בנטפרי"
-                        )
-
-                    elif answer == BLOCK_PENDING:
-
-                        item["status"] = "pending_netfree"
-
-                        item["reason"] = (
-                            "הסרטון עדיין לא נבדק בנטפרי "
-                            "(ולכן חסום בפועל)"
-                        )
-
-                    else:
-
-                        item["status"] = "unchecked"
-
-                        item["reason"] = (
-                            "בדיקת החסימה לא הושלמה - "
-                            "השירות לא החזיר תשובה"
-                        )
-
-                    job["blocked_count"] = (
-                        job.get("blocked_count", 0) + 1
-                    )
-
-                    flush_log(job)
-                    save_job(job)
-
-                    continue
 
             # ---- הורדה + העלאה ----
 
@@ -9163,14 +8815,8 @@ def channel_download():
             "error": "format must be 'audio' or 'video'"
         }), 400
 
-    netfree = bool(
-        data.get("netfree", False)
-    )
-
     # ------------------------------------------------
     # הרחבת הערוץ וסינון מה שכבר ירד אצל הלקוח.
-    # קודם ההרחבה - היא מחזירה את מזהה הערוץ האמיתי
-    # (UC...) שנדרש לבדיקת החסימה.
     # ------------------------------------------------
 
     try:
@@ -9189,49 +8835,6 @@ def channel_download():
             "success": False,
             "error": str(e)
         }), 500
-
-    # ------------------------------------------------
-    # בדיקת חסימה ברמת הערוץ. אם הערוץ פתוח - לא נבדוק
-    # כל סרטון בנפרד. בכל מצב אחר - כל סרטון ייבדק לחוד.
-    #
-    # פלייליסט לא נבדק ברמת האוסף: הסרטונים בו יכולים
-    # להגיע מכמה ערוצים, ולכן כל אחד נבדק לחוד.
-    # ------------------------------------------------
-
-    channel_open = None
-
-    if netfree:
-
-        id_type, url_identifier = extract_channel_identifier(url)
-
-        if id_type == "playlist_id":
-
-            identifier = None
-
-        else:
-
-            # מזהה הערוץ מ-yt-dlp הוא הבטוח ביותר - הוא תמיד
-            # בצורת UC+22, גם כשהכתובת היא /c/name ישן
-            identifier = (
-                plan.get("channel_id")
-                or url_identifier
-            )
-
-        if identifier:
-
-            channel_open = check_channel_open(
-                identifier
-            )
-
-        print(
-            "CHANNEL BLOCK CHECK:",
-            {
-                "type": id_type,
-                "identifier": identifier,
-                "answer": channel_open
-            },
-            flush=True
-        )
 
     if not plan["selected"]:
 
@@ -9259,8 +8862,6 @@ def channel_download():
 
         "email": email,
         "format": fmt,
-        "netfree": netfree,
-        "channel_open": channel_open,
 
         "player_clients": data.get("player_client"),
         "use_cookies": data.get("use_cookies", True),
@@ -9307,7 +8908,6 @@ def channel_download():
         "scanned": plan["scanned"],
         "alreadyDownloaded": plan["already_downloaded"],
         "remainingAfter": job["remaining_after"],
-        "channelOpen": channel_open,
         "queuePosition": JOB_QUEUE.qsize(),
         "videos": [
             {
@@ -9436,7 +9036,7 @@ def job_cancel(job_id):
 # בגוף התשובה, ומוחק אותו מיד. שום דבר לא נשאר בדרייב ושום דבר
 # לא נרשם בגיליון.
 #
-# כל מה שה-Apps Script מספק הוא מדיניות - מכסות, בדיקת נטפרי,
+# כל מה שה-Apps Script מספק הוא מדיניות - מכסות,
 # מיילים ורישום. הורדה דרך כאן היא לכן לא מסוננת ובלי מכסה
 # יומית, ולכן היא מוגנת בטוקן נפרד ובמגבלות משלה.
 

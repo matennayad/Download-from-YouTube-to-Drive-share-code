@@ -5,6 +5,4 @@
 !start.sh
 !requirements.txt
 !Dockerfile
-!telegram_bot.py
-!telegram_songs_to_drive.py
 !drive_bridge.py

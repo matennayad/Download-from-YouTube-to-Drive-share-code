@@ -1,5 +1,9 @@
 name: Send download request
 
+# שליחת בקשת הורדה מיוטיוב לשרת, ישירות מגיטהאב.
+# בסיום מופיע קישור לדרייב בסיכום ההרצה.
+# דרוש: Secrets בשם DOWNLOAD_SERVICE_URL ו-API_KEY.
+
 on:
   workflow_dispatch:
     inputs:
@@ -10,13 +14,11 @@ on:
         type: choice
         options:
           - download
-          - episodes
-          - search
           - health
       url:
-        description: 'קישור (פרק/עונה/סרטון/ערוץ)'
+        description: 'קישור יוטיוב (סרטון או ערוץ)'
         required: false
-        default: 'https://www.kan.org.il/content/kan/kan-11/p-11843/s8/'
+        default: ''
       format:
         description: 'פורמט'
         required: true
@@ -25,22 +27,6 @@ on:
         options:
           - video
           - audio
-      episode:
-        description: 'פרק בודד: מזהה (756427) או מספר סידורי. ריק = כל העונה'
-        required: false
-        default: ''
-      season:
-        description: 'מספר עונה (למאקו בלבד)'
-        required: false
-        default: ''
-      all_episodes:
-        description: 'עונה שלמה כעבודת רקע (מומלץ)?'
-        required: true
-        default: 'true'
-        type: choice
-        options:
-          - 'true'
-          - 'false'
       poll:
         description: 'לעקוב אחרי ההורדה עד לסיום?'
         required: true
@@ -61,69 +47,31 @@ jobs:
           # כתובת השרת נשמרת כ-Secret בשם DOWNLOAD_SERVICE_URL (בלי / בסוף)
           echo "BASE_URL=${{ secrets.DOWNLOAD_SERVICE_URL }}" >> $GITHUB_ENV
 
-      - name: Unified search
-        if: ${{ github.event.inputs.action == 'search' }}
-        run: |
-          BODY=$(jq -n \
-            --arg q "${{ github.event.inputs.url }}" \
-            '{query: $q, sources: ["youtube", "mako", "kan"], limit: 6}')
-
-          echo "Search: $BODY"
-
-          RESPONSE=$(curl -s --max-time 300 -X POST "$BASE_URL/search" \
-            -H "Content-Type: application/json" \
-            -H "X-API-KEY: ${{ secrets.API_KEY }}" \
-            -d "$BODY" \
-            -w "\nHTTP:%{http_code}")
-
-          echo "$RESPONSE" | tail -1
-          echo "$RESPONSE" | sed '$d' | python3 -m json.tool 2>/dev/null || echo "$RESPONSE"
-
       - name: Health check
         if: ${{ github.event.inputs.action == 'health' }}
         run: |
-          echo "=== GET $BASE_URL/ ==="
-          curl -s --max-time 30 "$BASE_URL/" | python3 -m json.tool
-
-      - name: Episodes list
-        if: ${{ github.event.inputs.action == 'episodes' }}
-        run: |
-          BODY=$(jq -n \
-            --arg url "${{ github.event.inputs.url }}" \
-            --arg season "${{ github.event.inputs.season }}" \
-            '{url: $url,
-              season: (if $season == "" then null else ($season | tonumber) end)}')
-
-          echo "Request: $BODY"
-
-          RESPONSE=$(curl -s --max-time 420 -X POST "$BASE_URL/episodes" \
-            -H "Content-Type: application/json" \
-            -H "X-API-KEY: ${{ secrets.API_KEY }}" \
-            -d "$BODY" \
-            -w "\nHTTP:%{http_code}")
-
-          echo "$RESPONSE" | tail -1
-          echo "$RESPONSE" | sed '$d' | python3 -m json.tool 2>/dev/null || echo "$RESPONSE"
+          echo "=== GET $BASE_URL/?drive=1 (שרת + חיבור לדרייב) ==="
+          curl -s --max-time 60 "$BASE_URL/?drive=1" | python3 -m json.tool
 
       - name: Send download request
         if: ${{ github.event.inputs.action == 'download' }}
+        env:
+          IN_URL: ${{ github.event.inputs.url }}
+          IN_FMT: ${{ github.event.inputs.format }}
+          API_KEY: ${{ secrets.API_KEY }}
         run: |
-          BODY=$(jq -n \
-            --arg url "${{ github.event.inputs.url }}" \
-            --arg fmt "${{ github.event.inputs.format }}" \
-            --arg ep "${{ github.event.inputs.episode }}" \
-            --arg season "${{ github.event.inputs.season }}" \
-            --argjson all "${{ github.event.inputs.all_episodes }}" \
-            '{url: $url, format: $fmt,
-              episode: (if $ep == "" then null else (try ($ep | tonumber) catch $ep) end),
-              season: (if $season == "" then null else ($season | tonumber) end),
-              all_episodes: $all}')
+          if [ -z "$IN_URL" ]; then
+            echo "::error::לא הוזן קישור"
+            exit 1
+          fi
+
+          BODY=$(jq -n --arg url "$IN_URL" --arg fmt "$IN_FMT" '{url: $url, format: $fmt}')
 
           echo "Request: $BODY"
 
           curl -s --max-time 900 -X POST "$BASE_URL/download" \
             -H "Content-Type: application/json" \
-            -H "X-API-KEY: ${{ secrets.API_KEY }}" \
+            -H "X-API-KEY: $API_KEY" \
             -d "$BODY" \
             -o response.json \
             -w "HTTP Status: %{http_code}\n"
@@ -132,8 +80,23 @@ jobs:
           python3 -m json.tool response.json 2>/dev/null || cat response.json
           echo "===================="
 
+          # הורדה רגילה מסתיימת מיד: מציגים את הקישור לדרייב בסיכום ההרצה
+          python3 - << 'PYEOF' >> "$GITHUB_STEP_SUMMARY" || true
+          import json
+          try:
+              d = json.load(open("response.json"))
+          except Exception:
+              raise SystemExit
+          link = d.get("driveLink") or d.get("link") or d.get("webViewLink")
+          if link:
+              title = d.get("title") or "הקובץ"
+              print("## ✅ ההורדה הסתיימה\n\n[%s](%s)" % (title, link))
+          PYEOF
+
       - name: Poll job until finished
         if: ${{ github.event.inputs.action == 'download' && github.event.inputs.poll == 'true' }}
+        env:
+          API_KEY: ${{ secrets.API_KEY }}
         run: |
           JOB_ID=$(python3 -c "
           import json
@@ -154,7 +117,7 @@ jobs:
           for i in $(seq 1 150); do
 
             curl -s "$BASE_URL/job/$JOB_ID" \
-              -H "X-API-KEY: ${{ secrets.API_KEY }}" \
+              -H "X-API-KEY: $API_KEY" \
               -o status.json
 
             STATE=$(python3 -c "
@@ -182,7 +145,7 @@ jobs:
               done|error|cancelled)
                 echo "===== FINAL ====="
                 curl -s "$BASE_URL/job/$JOB_ID" \
-                  -H "X-API-KEY: ${{ secrets.API_KEY }}" \
+                  -H "X-API-KEY: $API_KEY" \
                   | python3 -m json.tool
 
                 python3 << 'PYEOF'
@@ -200,7 +163,7 @@ jobs:
               lines.append("")
 
           for item in d.get("items") or []:
-              title = item.get("title") or item.get("id") or "פרק"
+              title = item.get("title") or item.get("id") or "סרטון"
               link = item.get("driveLink")
               status = item.get("status", "?")
               if link:

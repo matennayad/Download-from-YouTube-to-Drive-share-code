@@ -2,7 +2,7 @@
 """
 בונה את guide.html מתוך tools/guide-template.html.
 
-המדריך מכיל עותק של קבצי הקוד (Apps Script ותוספי הדפדפן), כדי שיוכל
+המדריך מכיל עותק של קבצי הקוד (Apps Script ותוסף הדפדפן), כדי שיוכל
 לייצר מהם "קבצים מוכנים" עם הערכים של המשתמש. לכן אחרי כל שינוי
 באחד הקבצים האלה מריצים מחדש:
 
@@ -18,11 +18,7 @@ FILES = [
     "apps-script/downloads/Code.gs",
     "apps-script/downloads/channels.gs",
     "apps-script/downloads/appsscript.json",
-    "apps-script/unified-search/קוד.js",
-    "apps-script/unified-search/admin_dashboard.html",
-    "apps-script/unified-search/appsscript.json",
     "userscripts/Download from YouTube to Drive.user.js",
-    "userscripts/Gemini Images to Drive.user.js",
 ]
 
 MARKER = "<!--__EMBEDDED_FILES__-->"

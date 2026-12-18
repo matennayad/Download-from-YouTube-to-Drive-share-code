@@ -67,7 +67,7 @@ RUN pip3 install --no-cache-dir --break-system-packages playwright \
 # ============================================================
 # COPY FLASK APP
 # ============================================================
-COPY app.py start.sh telegram_bot.py telegram_songs_to_drive.py drive_bridge.py ./
+COPY app.py start.sh drive_bridge.py ./
 RUN chmod +x start.sh
 
 # ============================================================
